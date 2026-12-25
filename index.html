@@ -118,7 +118,9 @@ function outil(k,pre={}){
    hist.unshift(x);sauve();sortie.replaceChildren(resultat(x,()=>form.requestSubmit()));toast(j.url?'Terminé. Télécharge le fichier avant de fermer la page.':'Création terminée');
   }catch(err){
    const m=err.name==='TypeError'?'Serveur injoignable. Vérifie ta connexion et que server.js est lancé.':err.name==='TimeoutError'?'La génération a pris trop de temps. Réessaie.':err.message;
-   sortie.replaceChildren(el('div',{className:'carte',textContent:'⚠️ '+m}));
+   const carte=el('div',{className:'carte',textContent:'⚠️ '+m});
+   if(m==='Crédits insuffisants.'){await charger();carte.append(el('div',{className:'actions'},contact()))}
+   sortie.replaceChildren(carte);
   }
   go.disabled=false;
  };
@@ -159,9 +161,14 @@ async function envoyer(route,data){
   await charger();aller(route==='logout'?'compte':'accueil');
  }catch(e){toast('Serveur injoignable.')}
 }
+function contact(){
+ if(!moi?.whatsapp)return el('p',{textContent:'Contacte l’administrateur pour obtenir des crédits.'});
+ const msg='Bonjour, je souhaite recharger mes crédits Social AI Studio. Mon compte : '+moi.email;
+ return bouton('💬 Demander des crédits sur WhatsApp',()=>window.open('https://wa.me/'+moi.whatsapp+'?text='+encodeURIComponent(msg),'_blank','noopener'),'or');
+}
 function compte(){
  const titre=el('h1',{textContent:'👤 Compte'});
- if(moi)return [titre,el('div',{className:'carte'},el('b',{textContent:moi.email}),el('p',{textContent:moi.credits+' crédits restants. Texte : 1, script : 2, image ou voix : 5.'})),el('div',{className:'actions'},bouton('Se déconnecter',()=>envoyer('logout',{})),...(moi.admin?[bouton('Administration',()=>aller('admin'),'or')]:[]))];
+ if(moi)return [titre,el('div',{className:'carte'},el('b',{textContent:moi.email}),el('p',{textContent:moi.credits+' crédits restants. Texte : 1, script : 2, image ou voix : 5.'})),el('div',{className:'actions'},contact(),bouton('Se déconnecter',()=>envoyer('logout',{})),...(moi.admin?[bouton('Administration',()=>aller('admin'),'or')]:[]))];
  const email=el('input',{type:'email',autocomplete:'email'}),mdp=el('input',{type:'password',autocomplete:'current-password'});
  const form=el('form',{},el('label',{},'E-mail',email),el('label',{},'Mot de passe (8 caractères minimum)',mdp),el('button',{className:'btn or',textContent:'Se connecter'}),bouton('Créer un compte',()=>envoyer('register',{email:email.value,mdp:mdp.value})));
  form.onsubmit=e=>{e.preventDefault();envoyer('login',{email:email.value,mdp:mdp.value})};

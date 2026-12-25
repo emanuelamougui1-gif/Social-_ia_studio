@@ -173,7 +173,7 @@ app.post('/api/logout', gerer(async (req, res) => {
 
 app.get('/api/me', gerer(async req => {
   const { email, credits } = await utilisateur(req);
-  return { email, credits, admin: estAdmin(email) };
+  return { email, credits, admin: estAdmin(email), whatsapp: (E.WHATSAPP_NUMBER || '').replace(/\D/g, '') };
 }));
 
 // ---------- Administration ----------
