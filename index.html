@@ -54,7 +54,7 @@ dialog::backdrop{background:#000b}
 </head>
 <body>
 <canvas id="fond"></canvas><div class="halo"></div><div class="halo"></div>
-<header>✦ SOCIAL AI STUDIO</header>
+<header>✦ SOCIAL AI STUDIO <span id="solde"></span></header>
 <nav id="menu"></nav>
 <main id="page"></main>
 <div id="toast" role="status" hidden></div>
@@ -73,12 +73,13 @@ const OUTILS={
  video:{i:'🎥',t:'Vidéo',api:'video',ch:[f('description','Description de la vidéo','long'),f('format','Format',['9:16','16:9','1:1']),f('duree','Durée',['5 s','10 s','15 s']),f('style','Style visuel',['Cinématique','Animation','Réaliste']),f('scenario','Scénario','long?'),f('narration','Narration','long?'),f('imageUrl','Lien d’une image (facultatif)','?'),f('audioUrl','Lien d’un audio (facultatif)','?')]}
 };
 const IDEES={TikTok:['Vertical 9:16, 15 à 60 s','Montre un avant / après','Réponds à une question de client'],Facebook:['Photo ou vidéo carrée','Raconte l’histoire d’un client','Lance un sondage'],Instagram:['Reel 9:16 ou carrousel','Montre les coulisses','Partage 3 conseils'],YouTube:['Short 9:16 ou vidéo 16:9','Fais un tutoriel','Compare deux solutions']};
-let hist=[];try{hist=JSON.parse(localStorage.getItem('sas')||'[]')}catch(e){}
-const sauve=()=>{try{localStorage.setItem('sas',JSON.stringify(hist.slice(0,50)))}catch(e){toast('Impossible d’enregistrer l’historique sur cet appareil.')}};
+let hist=[],moi=null,cle='sas';
+const sauve=()=>{try{localStorage.setItem(cle,JSON.stringify(hist.filter(x=>!x.url?.startsWith('data:')).slice(0,50)))}catch(e){toast('Impossible d’enregistrer l’historique sur cet appareil.')}};
 let tt;function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,4000)}
 const bouton=(txt,fn,c='')=>el('button',{type:'button',className:'btn '+c,textContent:txt,onclick:fn});
 const copier=t=>navigator.clipboard.writeText(t).then(()=>toast('Copié'),()=>toast('Copie impossible : sélectionne le texte.'));
 function telecharger(url,nom){el('a',{href:url,download:nom,target:'_blank',rel:'noopener'}).click()}
+const ext=u=>({'data:image/png':'.png','data:image/jpeg':'.jpg','data:audio/mpeg':'.mp3'})[u.split(';')[0]]||'';
 function telTexte(t){const u=URL.createObjectURL(new Blob([t],{type:'text/plain'}));telecharger(u,'contenu.txt');setTimeout(()=>URL.revokeObjectURL(u),1000)}
 
 function resultat(x,relancer){
@@ -89,7 +90,7 @@ function resultat(x,relancer){
   d.append(z);a.append(bouton('Copier',()=>copier(z.value),'or'),bouton('Télécharger',()=>telTexte(z.value)));
  }else{
   const m=el(x.kind==='image'?'img':x.kind,{src:x.url,controls:true,alt:x.titre});
-  d.append(m);a.append(bouton('Télécharger',()=>telecharger(x.url,'creation-'+x.kind),'or'));
+  d.append(m);a.append(bouton('Télécharger',()=>telecharger(x.url,'creation-'+x.kind+ext(x.url)),'or'));
  }
  if(relancer)a.append(bouton('Régénérer',relancer));
  d.append(a);return d;
@@ -111,9 +112,10 @@ function outil(k,pre={}){
   try{
    const r=await fetch('/api/generate/'+o.api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(120000)});
    const j=await r.json().catch(()=>({}));
+   charger();
    if(!r.ok||!(j.text||j.url))throw Error(j.error||'Le service de génération n’est pas encore connecté.');
    const x={id:Date.now(),kind:{image:'image',audio:'audio',video:'video'}[o.api]||'texte',titre:(data.sujet||data.description||data.texte||o.t).slice(0,60),date:new Date().toLocaleString('fr-FR'),...(j.text?{text:j.text}:{url:j.url})};
-   hist.unshift(x);sauve();sortie.replaceChildren(resultat(x,()=>form.requestSubmit()));toast('Création terminée');
+   hist.unshift(x);sauve();sortie.replaceChildren(resultat(x,()=>form.requestSubmit()));toast(j.url?'Terminé. Télécharge le fichier avant de fermer la page.':'Création terminée');
   }catch(err){
    const m=err.name==='TypeError'?'Serveur injoignable. Vérifie ta connexion et que server.js est lancé.':err.name==='TimeoutError'?'La génération a pris trop de temps. Réessaie.':err.message;
    sortie.replaceChildren(el('div',{className:'carte',textContent:'⚠️ '+m}));
@@ -135,12 +137,35 @@ function liste(max){
  if(!hist.length)return [el('p',{textContent:'Aucune création pour l’instant. Choisis un outil pour commencer.'})];
  return hist.slice(0,max).map(x=>{
   const c=el('div',{className:'carte'},el('b',{textContent:x.titre}),el('p',{textContent:x.kind+', '+x.date}),el('div',{className:'actions'},
-   bouton('Consulter',()=>{if(x.text!==undefined){$('#mtxt').textContent=x.text;modal.showModal()}else window.open(x.url,'_blank','noopener')}),
+   bouton('Consulter',()=>{if(x.text!==undefined){$('#mtxt').textContent=x.text;modal.showModal()}else{$('#mtxt').replaceChildren(resultat(x));modal.showModal()}}),
    bouton(x.text!==undefined?'Copier':'Copier le lien',()=>copier(x.text??x.url)),
-   bouton('Télécharger',()=>x.text!==undefined?telTexte(x.text):telecharger(x.url,'creation')),
+   bouton('Télécharger',()=>x.text!==undefined?telTexte(x.text):telecharger(x.url,'creation'+ext(x.url))),
    bouton('Supprimer',()=>{if(confirm('Supprimer cette création ?')){hist=hist.filter(y=>y!==x);sauve();aller(actuel)}})));
   c.style.marginBottom='10px';return c;
  });
+}
+
+async function charger(){
+ try{const r=await fetch('/api/me');moi=r.ok?await r.json():null}catch(e){moi=null}
+ cle=moi?'sas_'+moi.email:'sas';
+ try{hist=moi?JSON.parse(localStorage.getItem(cle)||'[]'):[]}catch(e){hist=[]}
+ $('#solde').textContent=moi?'· '+moi.credits+' crédits':'';
+}
+async function envoyer(route,data){
+ try{
+  const r=await fetch('/api/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)return toast(j.error||'Erreur du serveur.');
+  await charger();aller(route==='logout'?'compte':'accueil');
+ }catch(e){toast('Serveur injoignable.')}
+}
+function compte(){
+ const titre=el('h1',{textContent:'👤 Compte'});
+ if(moi)return [titre,el('div',{className:'carte'},el('b',{textContent:moi.email}),el('p',{textContent:moi.credits+' crédits restants. Texte : 1, script : 2, image ou voix : 5.'})),el('div',{className:'actions'},bouton('Se déconnecter',()=>envoyer('logout',{})))];
+ const email=el('input',{type:'email',autocomplete:'email'}),mdp=el('input',{type:'password',autocomplete:'current-password'});
+ const form=el('form',{},el('label',{},'E-mail',email),el('label',{},'Mot de passe (8 caractères minimum)',mdp),el('button',{className:'btn or',textContent:'Se connecter'}),bouton('Créer un compte',()=>envoyer('register',{email:email.value,mdp:mdp.value})));
+ form.onsubmit=e=>{e.preventDefault();envoyer('login',{email:email.value,mdp:mdp.value})};
+ return [titre,form];
 }
 
 function reseaux(){
@@ -152,16 +177,16 @@ function reseaux(){
  return [el('h1',{textContent:'📱 Réseaux sociaux'}),el('div',{className:'actions'},...RESEAUX.map(r=>bouton(r,()=>voir(r)))),zone];
 }
 
-const NAV=[['accueil','🏠','Accueil'],...Object.entries(OUTILS).map(([k,o])=>[k,o.i,o.t]),['reseaux','📱','Réseaux'],['historique','🕘','Historique']];
+const NAV=[['accueil','🏠','Accueil'],...Object.entries(OUTILS).map(([k,o])=>[k,o.i,o.t]),['reseaux','📱','Réseaux'],['historique','🕘','Historique'],['compte','👤','Compte']];
 let actuel='accueil';
 function aller(k,pre){
  actuel=k;
- const s=k==='accueil'?accueil():k==='reseaux'?reseaux():k==='historique'?[el('h1',{textContent:'🕘 Historique'}),...liste(50)]:outil(k,pre);
+ const s=k==='accueil'?accueil():k==='reseaux'?reseaux():k==='compte'?compte():k==='historique'?[el('h1',{textContent:'🕘 Historique'}),...liste(50)]:outil(k,pre);
  page.replaceChildren(el('section',{},...s));
  [...menu.children].forEach(b=>b.classList.toggle('on',b.dataset.k===k));scrollTo(0,0);
 }
 NAV.forEach(([k,i,t])=>{const b=el('button',{onclick:()=>aller(k)},el('span',{textContent:i}),t);b.dataset.k=k;menu.append(b)});
-aller('accueil');
+charger().then(()=>aller(moi?'accueil':'compte'));
 
 const cv=$('#fond'),g=cv.getContext('2d');let pts=[];
 function taille(){cv.width=innerWidth;cv.height=innerHeight;pts=Array.from({length:Math.min(60,innerWidth/14|0)},()=>({x:Math.random()*cv.width,y:Math.random()*cv.height,vx:(Math.random()-.5)*.4,vy:(Math.random()-.5)*.4}))}
