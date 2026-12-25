@@ -1,6 +1,10 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const path = require('path');
+const crypto = require('crypto');
+const { promisify } = require('util');
+const { Pool } = require('pg');
+const scrypt = promisify(crypto.scrypt);
 
 const E = process.env;
 const app = express();
@@ -13,7 +17,8 @@ app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 const cloudflareOk = () => Boolean(E.CLOUDFLARE_ACCOUNT_ID && E.CLOUDFLARE_API_TOKEN);
 
 // Indique si les clés sont présentes (pas si le fournisseur répond)
-app.get('/api/status', (req, res) => res.json({
+app.get('/api/status', async (req, res) => res.json({
+  'Base de données': await base().then(d => d.query('SELECT 1')).then(() => true, () => false),
   Gemini: Boolean(E.GEMINI_API_KEY),
   OpenRouter: Boolean(E.OPENROUTER_API_KEY),
   Cloudflare: cloudflareOk(),
@@ -82,15 +87,110 @@ async function texte(prompt) {
   throw derniere;
 }
 
-const route = (nom, traitement) => app.post(`/api/generate/${nom}`, async (req, res) => {
-  try {
-    res.json(await traitement(req.body || {}));
-  } catch (e) {
+// ---------- Base de données, comptes et crédits ----------
+const db = E.DATABASE_URL ? new Pool({ connectionString: E.DATABASE_URL, connectionTimeoutMillis: 15000 }) : null;
+if (db) db.on('error', e => console.error('Base :', e.message));
+
+let tables;
+function base() {
+  if (!db) return Promise.reject(new Erreur('La base de données n’est pas configurée.', 503));
+  tables ||= db.query(`
+    CREATE TABLE IF NOT EXISTS users (id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, mdp TEXT NOT NULL,
+      credits INT NOT NULL DEFAULT 20 CHECK (credits >= 0), cree TIMESTAMPTZ DEFAULT now());
+    CREATE TABLE IF NOT EXISTS sessions (jeton TEXT PRIMARY KEY, user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expire TIMESTAMPTZ NOT NULL);
+  `).catch(e => { tables = null; console.error('Base :', e.message); throw new Erreur('Base de données injoignable.', 503); });
+  return tables.then(() => db);
+}
+
+const hacher = (mdp, sel) => scrypt(mdp, sel, 64).then(b => b.toString('hex'));
+const empreinte = t => crypto.createHash('sha256').update(t).digest('hex');
+const lireJeton = req => /(?:^|; )sid=([a-f0-9]{64})/.exec(req.headers.cookie || '')?.[1];
+const cookie = (res, val, age) => res.setHeader('Set-Cookie',
+  `sid=${val}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${age}${E.RENDER ? '; Secure' : ''}`);
+
+async function utilisateur(req) {
+  const jeton = lireJeton(req);
+  if (!jeton) throw new Erreur('Connecte-toi dans l’onglet Compte.', 401);
+  const r = await (await base()).query(
+    'SELECT u.id, u.email, u.credits FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.jeton = $1 AND s.expire > now()',
+    [empreinte(jeton)]);
+  if (!r.rows[0]) throw new Erreur('Session expirée. Reconnecte-toi.', 401);
+  return r.rows[0];
+}
+
+async function ouvrirSession(res, id) {
+  const jeton = crypto.randomBytes(32).toString('hex');
+  await db.query("INSERT INTO sessions VALUES ($1, $2, now() + interval '30 days')", [empreinte(jeton), id]);
+  cookie(res, jeton, 2592000);
+}
+
+const gerer = fn => async (req, res) => {
+  try { res.json(await fn(req, res)); }
+  catch (e) {
     console.error(e.message);
-    res.status(e.code && Number.isInteger(e.code) ? e.code : 502)
-      .json({ error: e instanceof Erreur ? e.message : 'Le service d’IA ne répond pas. Réessaie.' });
+    res.status(e instanceof Erreur ? e.code : 500).json({ error: e instanceof Erreur ? e.message : 'Erreur du serveur. Réessaie.' });
   }
-});
+};
+
+function identifiants(b) {
+  const email = champ(b, 'email', 200, true).toLowerCase();
+  const mdp = typeof b.mdp === 'string' ? b.mdp : '';
+  if (!/^\S+@\S+\.\S+$/.test(email)) throw new Erreur('Adresse e-mail invalide.', 400);
+  if (mdp.length < 8 || mdp.length > 100) throw new Erreur('Le mot de passe doit contenir de 8 à 100 caractères.', 400);
+  return { email, mdp };
+}
+
+const limite = max => rateLimit({ windowMs: 60 * 60 * 1000, limit: max, message: { error: 'Trop d’essais. Réessaie plus tard.' } });
+
+app.post('/api/register', limite(5), gerer(async (req, res) => {
+  const { email, mdp } = identifiants(req.body || {});
+  const bdd = await base();
+  const sel = crypto.randomBytes(16).toString('hex');
+  const r = await bdd.query('INSERT INTO users (email, mdp) VALUES ($1, $2) ON CONFLICT (email) DO NOTHING RETURNING id',
+    [email, `${sel}:${await hacher(mdp, sel)}`]);
+  if (!r.rows[0]) throw new Erreur('Un compte existe déjà avec cet e-mail.', 409);
+  await ouvrirSession(res, r.rows[0].id);
+  return { ok: true };
+}));
+
+app.post('/api/login', limite(20), gerer(async (req, res) => {
+  const { email, mdp } = identifiants(req.body || {});
+  const u = (await (await base()).query('SELECT id, mdp FROM users WHERE email = $1', [email])).rows[0];
+  const [sel, attendu] = (u?.mdp || '0:').split(':');
+  const recu = await hacher(mdp, sel);
+  if (!u || recu !== attendu) throw new Erreur('E-mail ou mot de passe incorrect.', 401);
+  await ouvrirSession(res, u.id);
+  return { ok: true };
+}));
+
+app.post('/api/logout', gerer(async (req, res) => {
+  const jeton = lireJeton(req);
+  if (jeton) await (await base()).query('DELETE FROM sessions WHERE jeton = $1', [empreinte(jeton)]);
+  cookie(res, '', 0);
+  return { ok: true };
+}));
+
+app.get('/api/me', gerer(async req => {
+  const { email, credits } = await utilisateur(req);
+  return { email, credits };
+}));
+
+const COUTS = { text: 1, script: 2, image: 5, audio: 5, video: 0 };
+
+// Les crédits sont réservés avant la génération, puis rendus si elle échoue
+const route = (nom, traitement) => app.post(`/api/generate/${nom}`, gerer(async req => {
+  const u = await utilisateur(req);
+  const cout = COUTS[nom];
+  const r = await db.query('UPDATE users SET credits = credits - $2 WHERE id = $1 AND credits >= $2 RETURNING id', [u.id, cout]);
+  if (!r.rows[0]) throw new Erreur('Crédits insuffisants.', 402);
+  try {
+    return await traitement(req.body || {});
+  } catch (e) {
+    await db.query('UPDATE users SET credits = credits + $2 WHERE id = $1', [u.id, cout]);
+    throw e instanceof Erreur ? e : new Erreur('Le service d’IA ne répond pas. Réessaie.');
+  }
+}));
 
 route('text', async b => ({
   text: await texte(`Tu es un expert des réseaux sociaux. Rédige un contenu prêt à publier, sans inventer de faits, de prix ni de témoignages.
