@@ -26,6 +26,13 @@ app.get('/api/status', async (req, res) => res.json({
   'Vidéo': false
 }));
 
+// Packs définis dans Render : TARIFS=credits:prix,credits:prix
+app.get('/api/tarifs', (req, res) => res.json(
+  (E.TARIFS || '').split(',').map(p => p.split(':').map(Number))
+    .filter(p => p.length === 2 && p.every(n => Number.isInteger(n) && n > 0))
+    .map(([credits, prix]) => ({ credits, prix }))
+));
+
 app.use('/api/generate', rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 20,

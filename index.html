@@ -166,6 +166,22 @@ function contact(){
  const msg='Bonjour, je souhaite recharger mes crédits Social AI Studio. Mon compte : '+moi.email;
  return bouton('💬 Demander des crédits sur WhatsApp',()=>window.open('https://wa.me/'+moi.whatsapp+'?text='+encodeURIComponent(msg),'_blank','noopener'),'or');
 }
+function tarifs(){
+ const zone=el('div',{className:'grille'},el('div',{className:'charge'}));
+ fetch('/api/tarifs').then(r=>r.json()).then(packs=>{
+  if(!packs.length)return zone.replaceChildren(el('p',{textContent:'Les tarifs seront bientôt disponibles.'}));
+  zone.replaceChildren(...packs.map(p=>{
+   const prix=p.prix.toLocaleString('fr-FR')+' FCFA';
+   return el('div',{className:'carte'},el('h1',{textContent:p.credits}),el('p',{textContent:'crédits'}),el('h2',{textContent:prix}),bouton('Commander',()=>{
+    if(!moi){toast('Crée un compte ou connecte-toi avant de commander.');return aller('compte')}
+    if(!moi.whatsapp)return toast('Le contact WhatsApp n’est pas encore configuré.');
+    const msg='Bonjour, je souhaite le pack de '+p.credits+' crédits à '+prix+'. Mon compte : '+moi.email;
+    window.open('https://wa.me/'+moi.whatsapp+'?text='+encodeURIComponent(msg),'_blank','noopener');
+   },'or'));
+  }));
+ }).catch(()=>zone.replaceChildren(el('p',{textContent:'⚠️ Impossible de charger les tarifs.'})));
+ return [el('h1',{textContent:'💎 Tarifs'}),el('p',{textContent:'Texte : 1 crédit. Script : 2 crédits. Image ou voix : 5 crédits.'}),zone];
+}
 function compte(){
  const titre=el('h1',{textContent:'👤 Compte'});
  if(moi)return [titre,el('div',{className:'carte'},el('b',{textContent:moi.email}),el('p',{textContent:moi.credits+' crédits restants. Texte : 1, script : 2, image ou voix : 5.'})),el('div',{className:'actions'},contact(),bouton('Se déconnecter',()=>envoyer('logout',{})),...(moi.admin?[bouton('Administration',()=>aller('admin'),'or')]:[]))];
@@ -209,11 +225,11 @@ function reseaux(){
  return [el('h1',{textContent:'📱 Réseaux sociaux'}),el('div',{className:'actions'},...RESEAUX.map(r=>bouton(r,()=>voir(r)))),zone];
 }
 
-const NAV=[['accueil','🏠','Accueil'],...Object.entries(OUTILS).map(([k,o])=>[k,o.i,o.t]),['reseaux','📱','Réseaux'],['historique','🕘','Historique'],['compte','👤','Compte']];
+const NAV=[['accueil','🏠','Accueil'],...Object.entries(OUTILS).map(([k,o])=>[k,o.i,o.t]),['reseaux','📱','Réseaux'],['historique','🕘','Historique'],['tarifs','💎','Tarifs'],['compte','👤','Compte']];
 let actuel='accueil';
 function aller(k,pre){
  actuel=k;
- const s=k==='accueil'?accueil():k==='reseaux'?reseaux():k==='compte'?compte():k==='admin'?admin():k==='historique'?[el('h1',{textContent:'🕘 Historique'}),...liste(50)]:outil(k,pre);
+ const s=k==='accueil'?accueil():k==='reseaux'?reseaux():k==='compte'?compte():k==='tarifs'?tarifs():k==='admin'?admin():k==='historique'?[el('h1',{textContent:'🕘 Historique'}),...liste(50)]:outil(k,pre);
  page.replaceChildren(el('section',{},...s));
  [...menu.children].forEach(b=>b.classList.toggle('on',b.dataset.k===k));scrollTo(0,0);
 }
