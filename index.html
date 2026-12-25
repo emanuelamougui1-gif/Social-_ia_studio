@@ -158,7 +158,7 @@ async function envoyer(route,data){
   const r=await fetch('/api/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   const j=await r.json().catch(()=>({}));
   if(!r.ok)return toast(j.error||'Erreur du serveur.');
-  await charger();aller(route==='logout'?'compte':'accueil');
+  await charger();if(route==='password')toast('Mot de passe modifié');aller(route==='logout'?'compte':'accueil');
  }catch(e){toast('Serveur injoignable.')}
 }
 function contact(){
@@ -184,7 +184,8 @@ function tarifs(){
 }
 function compte(){
  const titre=el('h1',{textContent:'👤 Compte'});
- if(moi)return [titre,el('div',{className:'carte'},el('b',{textContent:moi.email}),el('p',{textContent:moi.credits+' crédits restants. Texte : 1, script : 2, image ou voix : 5.'})),el('div',{className:'actions'},contact(),bouton('Se déconnecter',()=>envoyer('logout',{})),...(moi.admin?[bouton('Administration',()=>aller('admin'),'or')]:[]))];
+ const ancien=el('input',{type:'password',autocomplete:'current-password'}),nouveau=el('input',{type:'password',autocomplete:'new-password'});
+ if(moi)return [titre,el('div',{className:'carte'},el('b',{textContent:moi.email}),el('p',{textContent:moi.credits+' crédits restants. Texte : 1, script : 2, image ou voix : 5.'})),el('div',{className:'actions'},contact(),bouton('Se déconnecter',()=>envoyer('logout',{})),...(moi.admin?[bouton('Administration',()=>aller('admin'),'or')]:[])),el('h2',{textContent:'Changer mon mot de passe'}),el('label',{},'Mot de passe actuel',ancien),el('label',{},'Nouveau mot de passe (8 caractères minimum)',nouveau),el('div',{className:'actions'},bouton('Enregistrer',()=>envoyer('password',{ancien:ancien.value,nouveau:nouveau.value})))];
  const email=el('input',{type:'email',autocomplete:'email'}),mdp=el('input',{type:'password',autocomplete:'current-password'});
  const form=el('form',{},el('label',{},'E-mail',email),el('label',{},'Mot de passe (8 caractères minimum)',mdp),el('button',{className:'btn or',textContent:'Se connecter'}),bouton('Créer un compte',()=>envoyer('register',{email:email.value,mdp:mdp.value})));
  form.onsubmit=e=>{e.preventDefault();envoyer('login',{email:email.value,mdp:mdp.value})};
@@ -207,7 +208,15 @@ function admin(){
       if(!r.ok)throw Error(j.error);
       toast('Crédits mis à jour');await charger();await voir();
      }catch(err){toast(err.message);b.disabled=false}
-    },'or')));
+    },'or'),bouton('Réinitialiser le mot de passe',async()=>{
+     if(!confirm('Réinitialiser le mot de passe de '+u.email+' ?'))return;
+     try{
+      const r=await fetch('/api/admin/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:u.id})});
+      const j=await r.json();
+      if(!r.ok)throw Error(j.error);
+      $('#mtxt').textContent='Mot de passe temporaire de '+u.email+' : '+j.mdp+'\nNote-le maintenant, il ne sera plus affiché.';modal.showModal();
+     }catch(err){toast(err.message)}
+    })));
     c.style.marginTop='10px';return c;
    }));
   }catch(err){zone.replaceChildren(el('p',{textContent:'⚠️ '+err.message}))}

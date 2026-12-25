@@ -171,6 +171,35 @@ app.post('/api/login', limite(20), gerer(async (req, res) => {
   return { ok: true };
 }));
 
+async function changerMdp(id, mdp) {
+  const sel = crypto.randomBytes(16).toString('hex');
+  await db.query('UPDATE users SET mdp = $2 WHERE id = $1', [id, `${sel}:${await hacher(mdp, sel)}`]);
+  await db.query('DELETE FROM sessions WHERE user_id = $1', [id]); // déconnecte tous les appareils
+}
+
+app.post('/api/password', limite(10), gerer(async (req, res) => {
+  const u = await utilisateur(req);
+  const ancien = String(req.body?.ancien || '').slice(0, 100);
+  const nouveau = typeof req.body?.nouveau === 'string' ? req.body.nouveau : '';
+  if (nouveau.length < 8 || nouveau.length > 100) throw new Erreur('Le nouveau mot de passe doit contenir de 8 à 100 caractères.', 400);
+  const [sel, attendu] = (await db.query('SELECT mdp FROM users WHERE id = $1', [u.id])).rows[0].mdp.split(':');
+  if (await hacher(ancien, sel) !== attendu) throw new Erreur('Mot de passe actuel incorrect.', 400);
+  await changerMdp(u.id, nouveau);
+  await ouvrirSession(res, u.id);
+  return { ok: true };
+}));
+
+app.post('/api/admin/password', gerer(async req => {
+  await exigerAdmin(req);
+  const id = Number(req.body?.id);
+  const u = Number.isInteger(id) && (await db.query('SELECT email FROM users WHERE id = $1', [id])).rows[0];
+  if (!u) throw new Erreur('Utilisateur introuvable.', 404);
+  if (estAdmin(u.email)) throw new Erreur('Change ton propre mot de passe dans Compte.', 400);
+  const mdp = crypto.randomBytes(6).toString('hex');
+  await changerMdp(id, mdp);
+  return { mdp };
+}));
+
 app.post('/api/logout', gerer(async (req, res) => {
   const jeton = lireJeton(req);
   if (jeton) await (await base()).query('DELETE FROM sessions WHERE jeton = $1', [empreinte(jeton)]);
