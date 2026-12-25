@@ -161,11 +161,36 @@ async function envoyer(route,data){
 }
 function compte(){
  const titre=el('h1',{textContent:'👤 Compte'});
- if(moi)return [titre,el('div',{className:'carte'},el('b',{textContent:moi.email}),el('p',{textContent:moi.credits+' crédits restants. Texte : 1, script : 2, image ou voix : 5.'})),el('div',{className:'actions'},bouton('Se déconnecter',()=>envoyer('logout',{})))];
+ if(moi)return [titre,el('div',{className:'carte'},el('b',{textContent:moi.email}),el('p',{textContent:moi.credits+' crédits restants. Texte : 1, script : 2, image ou voix : 5.'})),el('div',{className:'actions'},bouton('Se déconnecter',()=>envoyer('logout',{})),...(moi.admin?[bouton('Administration',()=>aller('admin'),'or')]:[]))];
  const email=el('input',{type:'email',autocomplete:'email'}),mdp=el('input',{type:'password',autocomplete:'current-password'});
  const form=el('form',{},el('label',{},'E-mail',email),el('label',{},'Mot de passe (8 caractères minimum)',mdp),el('button',{className:'btn or',textContent:'Se connecter'}),bouton('Créer un compte',()=>envoyer('register',{email:email.value,mdp:mdp.value})));
  form.onsubmit=e=>{e.preventDefault();envoyer('login',{email:email.value,mdp:mdp.value})};
  return [titre,form];
+}
+
+function admin(){
+ const zone=el('div',{},el('div',{className:'charge'}));
+ const voir=async()=>{
+  try{
+   const r=await fetch('/api/admin/users');const j=await r.json();
+   if(!r.ok)throw Error(j.error);
+   zone.replaceChildren(el('p',{textContent:j.total+' inscrit(s)'+(j.total>100?', 100 derniers affichés':'')}),...j.users.map(u=>{
+    const n=el('input',{type:'number',step:1,placeholder:'Crédits à ajouter (négatif pour retirer)'});
+    const c=el('div',{className:'carte'},el('b',{textContent:u.email}),el('p',{textContent:u.credits+' crédits, inscrit le '+new Date(u.cree).toLocaleDateString('fr-FR')}),n,el('div',{className:'actions'},bouton('Valider',async e=>{
+     const b=e.target;b.disabled=true;
+     try{
+      const r=await fetch('/api/admin/credits',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:u.id,ajout:Number(n.value)})});
+      const j=await r.json();
+      if(!r.ok)throw Error(j.error);
+      toast('Crédits mis à jour');await charger();await voir();
+     }catch(err){toast(err.message);b.disabled=false}
+    },'or')));
+    c.style.marginTop='10px';return c;
+   }));
+  }catch(err){zone.replaceChildren(el('p',{textContent:'⚠️ '+err.message}))}
+ };
+ voir();
+ return [el('h1',{textContent:'🛡️ Administration'}),zone];
 }
 
 function reseaux(){
@@ -181,7 +206,7 @@ const NAV=[['accueil','🏠','Accueil'],...Object.entries(OUTILS).map(([k,o])=>[
 let actuel='accueil';
 function aller(k,pre){
  actuel=k;
- const s=k==='accueil'?accueil():k==='reseaux'?reseaux():k==='compte'?compte():k==='historique'?[el('h1',{textContent:'🕘 Historique'}),...liste(50)]:outil(k,pre);
+ const s=k==='accueil'?accueil():k==='reseaux'?reseaux():k==='compte'?compte():k==='admin'?admin():k==='historique'?[el('h1',{textContent:'🕘 Historique'}),...liste(50)]:outil(k,pre);
  page.replaceChildren(el('section',{},...s));
  [...menu.children].forEach(b=>b.classList.toggle('on',b.dataset.k===k));scrollTo(0,0);
 }

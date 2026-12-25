@@ -173,7 +173,30 @@ app.post('/api/logout', gerer(async (req, res) => {
 
 app.get('/api/me', gerer(async req => {
   const { email, credits } = await utilisateur(req);
-  return { email, credits };
+  return { email, credits, admin: estAdmin(email) };
+}));
+
+// ---------- Administration ----------
+const estAdmin = email => email === (E.ADMIN_EMAIL || '').trim().toLowerCase();
+async function exigerAdmin(req) {
+  if (!estAdmin((await utilisateur(req)).email)) throw new Erreur('Accès réservé à l’administrateur.', 403);
+}
+
+app.get('/api/admin/users', gerer(async req => {
+  await exigerAdmin(req);
+  const total = (await db.query('SELECT count(*)::int AS n FROM users')).rows[0].n;
+  const users = (await db.query('SELECT id, email, credits, cree FROM users ORDER BY id DESC LIMIT 100')).rows;
+  return { total, users };
+}));
+
+app.post('/api/admin/credits', gerer(async req => {
+  await exigerAdmin(req);
+  const id = Number(req.body?.id), ajout = Number(req.body?.ajout);
+  if (!Number.isInteger(id) || !Number.isInteger(ajout) || !ajout || Math.abs(ajout) > 10000)
+    throw new Erreur('Indique un nombre entier entre -10000 et 10000, différent de 0.', 400);
+  const r = await db.query('UPDATE users SET credits = GREATEST(0, credits + $2) WHERE id = $1 RETURNING credits', [id, ajout]);
+  if (!r.rows[0]) throw new Erreur('Utilisateur introuvable.', 404);
+  return { credits: r.rows[0].credits };
 }));
 
 const COUTS = { text: 1, script: 2, image: 5, audio: 5, video: 0 };
