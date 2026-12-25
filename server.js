@@ -106,6 +106,8 @@ function base() {
       credits INT NOT NULL DEFAULT 20 CHECK (credits >= 0), cree TIMESTAMPTZ DEFAULT now());
     CREATE TABLE IF NOT EXISTS sessions (jeton TEXT PRIMARY KEY, user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       expire TIMESTAMPTZ NOT NULL);
+    CREATE TABLE IF NOT EXISTS creations (id SERIAL PRIMARY KEY, user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      titre TEXT NOT NULL, texte TEXT NOT NULL, cree TIMESTAMPTZ DEFAULT now());
   `).catch(e => { tables = null; console.error('Base :', e.message); throw new Erreur('Base de données injoignable.', 503); });
   return tables.then(() => db);
 }
@@ -200,6 +202,25 @@ app.post('/api/admin/password', gerer(async req => {
   return { mdp };
 }));
 
+app.get('/api/history', gerer(async req => {
+  const u = await utilisateur(req);
+  return (await db.query('SELECT id, titre, texte, cree FROM creations WHERE user_id = $1 ORDER BY id DESC LIMIT 50', [u.id])).rows;
+}));
+
+// Chaque requête filtre sur user_id : personne ne touche aux textes d'un autre
+app.put('/api/history/:id', gerer(async req => {
+  const u = await utilisateur(req);
+  const texte = String(req.body?.texte || '').slice(0, 40000);
+  await db.query('UPDATE creations SET texte = $3 WHERE id = $1 AND user_id = $2', [Number(req.params.id) || 0, u.id, texte]);
+  return { ok: true };
+}));
+
+app.delete('/api/history/:id', gerer(async req => {
+  const u = await utilisateur(req);
+  await db.query('DELETE FROM creations WHERE id = $1 AND user_id = $2', [Number(req.params.id) || 0, u.id]);
+  return { ok: true };
+}));
+
 app.post('/api/logout', gerer(async (req, res) => {
   const jeton = lireJeton(req);
   if (jeton) await (await base()).query('DELETE FROM sessions WHERE jeton = $1', [empreinte(jeton)]);
@@ -244,7 +265,14 @@ const route = (nom, traitement) => app.post(`/api/generate/${nom}`, gerer(async 
   const r = await db.query('UPDATE users SET credits = credits - $2 WHERE id = $1 AND credits >= $2 RETURNING id', [u.id, cout]);
   if (!r.rows[0]) throw new Erreur('Crédits insuffisants.', 402);
   try {
-    return await traitement(req.body || {});
+    const sortie = await traitement(req.body || {});
+    if (sortie.text) {
+      const titre = String(req.body?.sujet || 'Texte').slice(0, 60);
+      // Un échec d'enregistrement ne doit pas faire perdre le texte généré
+      sortie.sid = await db.query('INSERT INTO creations (user_id, titre, texte) VALUES ($1, $2, $3) RETURNING id', [u.id, titre, sortie.text])
+        .then(r => r.rows[0].id, e => { console.error('Historique :', e.message); });
+    }
+    return sortie;
   } catch (e) {
     await db.query('UPDATE users SET credits = credits + $2 WHERE id = $1', [u.id, cout]);
     throw e instanceof Erreur ? e : new Erreur('Le service d’IA ne répond pas. Réessaie.');

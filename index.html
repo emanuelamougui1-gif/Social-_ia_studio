@@ -86,7 +86,7 @@ function resultat(x,relancer){
  const d=el('div',{className:'carte'});d.style.marginTop='14px';
  const a=el('div',{className:'actions'});
  if(x.text!==undefined){
-  const z=el('textarea',{value:x.text,rows:10,oninput:()=>{x.text=z.value;sauve()}});
+  const z=el('textarea',{value:x.text,rows:10,oninput:()=>{x.text=z.value;sauve()},onchange:()=>{if(x.sid)fetch('/api/history/'+x.sid,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({texte:z.value})}).then(r=>{if(!r.ok)throw 0}).catch(()=>toast('Modification non enregistrée en ligne.'))}});
   d.append(z);a.append(bouton('Copier',()=>copier(z.value),'or'),bouton('Télécharger',()=>telTexte(z.value)));
  }else{
   const m=el(x.kind==='image'?'img':x.kind,{src:x.url,controls:true,alt:x.titre});
@@ -114,7 +114,7 @@ function outil(k,pre={}){
    const j=await r.json().catch(()=>({}));
    charger();
    if(!r.ok||!(j.text||j.url))throw Error(j.error||'Le service de génération n’est pas encore connecté.');
-   const x={id:Date.now(),kind:{image:'image',audio:'audio',video:'video'}[o.api]||'texte',titre:(data.sujet||data.description||data.texte||o.t).slice(0,60),date:new Date().toLocaleString('fr-FR'),...(j.text?{text:j.text}:{url:j.url})};
+   const x={id:Date.now(),kind:{image:'image',audio:'audio',video:'video'}[o.api]||'texte',titre:(data.sujet||data.description||data.texte||o.t).slice(0,60),date:new Date().toLocaleString('fr-FR'),...(j.text?{text:j.text,sid:j.sid}:{url:j.url})};
    hist.unshift(x);sauve();sortie.replaceChildren(resultat(x,()=>form.requestSubmit()));toast(j.url?'Terminé. Télécharge le fichier avant de fermer la page.':'Création terminée');
   }catch(err){
    const m=err.name==='TypeError'?'Serveur injoignable. Vérifie ta connexion et que server.js est lancé.':err.name==='TimeoutError'?'La génération a pris trop de temps. Réessaie.':err.message;
@@ -142,15 +142,25 @@ function liste(max){
    bouton('Consulter',()=>{if(x.text!==undefined){$('#mtxt').textContent=x.text;modal.showModal()}else{$('#mtxt').replaceChildren(resultat(x));modal.showModal()}}),
    bouton(x.text!==undefined?'Copier':'Copier le lien',()=>copier(x.text??x.url)),
    bouton('Télécharger',()=>x.text!==undefined?telTexte(x.text):telecharger(x.url,'creation'+ext(x.url))),
-   bouton('Supprimer',()=>{if(confirm('Supprimer cette création ?')){hist=hist.filter(y=>y!==x);sauve();aller(actuel)}})));
+   bouton('Supprimer',async()=>{
+    if(!confirm('Supprimer cette création ?'))return;
+    if(x.sid){try{const r=await fetch('/api/history/'+x.sid,{method:'DELETE'});if(!r.ok)throw 0}catch(e){return toast('Suppression impossible. Réessaie.')}}
+    hist=hist.filter(y=>y.id!==x.id);sauve();aller(actuel)})));
   c.style.marginBottom='10px';return c;
  });
 }
 
 async function charger(){
  try{const r=await fetch('/api/me');moi=r.ok?await r.json():null}catch(e){moi=null}
- cle=moi?'sas_'+moi.email:'sas';
+ const nouvelle=moi?'sas_'+moi.email:'sas';
+ const medias=nouvelle===cle?hist.filter(x=>x.url?.startsWith('data:')):[];
+ cle=nouvelle;
  try{hist=moi?JSON.parse(localStorage.getItem(cle)||'[]'):[]}catch(e){hist=[]}
+ if(moi)try{
+  const r=await fetch('/api/history');
+  if(r.ok){const en=(await r.json()).map(c=>({id:'s'+c.id,sid:c.id,kind:'texte',titre:c.titre,text:c.texte,date:new Date(c.cree).toLocaleString('fr-FR')}));hist=[...en,...hist.filter(x=>!x.sid)]}
+ }catch(e){}
+ hist=[...medias,...hist];
  $('#solde').textContent=moi?'· '+moi.credits+' crédits':'';
 }
 async function envoyer(route,data){
